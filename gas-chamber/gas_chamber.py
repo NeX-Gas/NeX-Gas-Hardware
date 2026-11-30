@@ -6,7 +6,7 @@ Writes body/lid/neck-ring STLs (print pose, Z min = 0) and an assembly STEP next
 
 Section (Z up, assembled). Every wall is 2 mm (normal) except the 2.4 mm neck under the thread.
 
-        outlet PC8-02 (R1/4)      MQ-136 head
+        outlet PC8-02 (R1/4)      MQ-136 (PCB on the lid top, steel can in a 9 mm sleeve)
         ┌────╫──────────────────────╫────┐  lid ceiling 2.4 (3.6 over the O-ring), skirt 2.4
         │▓  ╫ [O-ring 110x3 in lid]  ╫  ▓│  rim top (bevelled 45 deg to 6 mm wide) presses O-ring
         │▓ boss                         ▓│  thread P4, 45 deg flanks (no support)
@@ -25,28 +25,30 @@ import cadquery as cq
 # [Fixed] PC8-02: R 1/4 male (ISO 7, major 13.16, ~10 mm long), hex 14 AF / 16.2 AC.
 # Tapered brass fitting self-cuts into a tap-drill hole; printed 19 TPI threads leak.
 fit_d, fit_len_min, fit_hex_ac = 11.2, 10.0, 16.2
-# [Fixed, MEASURE] MQ-136 metal head diameter; hole = +0.4 clearance, sealed with RTV silicone.
-# MQ module PCB ~32 x 22, sensor centred -> must not collide with the outlet fitting hex.
-mq_d, mq_pcb_half = 17.0, 16.0
+# [Fixed, MEASURE] MQ-136 steel can (ring) OD; hole = +0.4. The can hangs ~5 mm under the PCB on its
+# pins, so the PCB rests on the lid top and the hole is a sleeve: pin gap + 4 mm gripping the can,
+# sealed with an RTV fillet from inside. MQ module PCB ~32 x 22 must clear the outlet fitting hex.
+mq_d, mq_pcb_half = 20.0, 16.0
+mq_pin_gap, mq_engage, mq_wall = 5.0, 4.0, 2.4
 # [Fixed] O-ring NBR 110 x 3 (ID x CS), face seal, internal pressure -> groove OD = O-ring OD
-oring_id, oring_cs = 110.0, 3.0
+oring_id, oring_cs = 80.0, 3.0
 groove_w, groove_depth = 4.0, 2.3  # 23% squeeze
 # [Minimum] walls: 2 kPa hoop stress = P r / t = 2e3*0.063/0.002 = 63 kPa << PETG 50 MPa.
 # Gas-tightness, not strength, sets it: 2.0 mm = 5 solid perimeters of 0.42.
 wall, floor_t = 2.0, 2.0
 neck_wall = 2.4
-# [Free] envelope, ~1.0 L
-body_od, z_s = 130.0, 70.0          # z_s = top of straight wall, conical shoulder starts here
+# [Free] envelope, OD 100 (user), ~0.6 L
+body_od, z_s = 100.0, 70.0          # z_s = top of straight wall, conical shoulder starts here
 # thread: P4, 45 deg flanks. O-ring squeeze ~500 N over ~1100 mm2 of shear -> <0.5 MPa.
 pitch, t_depth, tip_hw = 4.0, 1.5, 0.3
-r_core = 59.5                       # thread root radius; major = 61.0
+r_core = 44.5                       # thread root radius; major = 46.0
 thread_len = 12.0                   # 3 turns
 clr = 0.35                          # [Fixed] radial print clearance lid/body
 rim_w = 6.0                         # rim top width (O-ring land)
 # lid
 skirt_t, ceil_t = 2.4, 3.6
 ceil_mid = 2.4                      # ceiling inside the seal: 2 kPa over r52 -> ~0.1 mm deflection
-mq_xy, out_xy = (-22.0, 0.0), (22.0, 0.0)
+mq_xy, out_xy = (-12.0, 0.0), (16.0, 0.0)
 out_boss_d = 20.0
 # inlet
 inlet_z, inlet_boss_w, inlet_proud = 11.0, 18.0, 8.0
@@ -76,7 +78,7 @@ assert rim_in + 0.5 <= groove_ri and groove_ro <= r_core - 1.0, "O-ring groove m
 assert H - bevel_h > z_i1 + 3, "neck too short for the bevel"
 assert lid_r < R, "lid wider than body"
 assert groove_depth <= ceil_t - 1.2, "ceiling too thin over groove"
-for (x, y), d in ((mq_xy, mq_d + 0.4), (out_xy, out_boss_d)):
+for (x, y), d in ((mq_xy, mq_d + 0.4 + 2 * mq_wall), (out_xy, out_boss_d)):
     assert math.hypot(x, y) + d / 2 < rim_in - 3, "lid port outside the seal / hits neck"
 assert math.dist(mq_xy, out_xy) > mq_pcb_half + fit_hex_ac / 2 + 2, "MQ PCB hits outlet fitting"
 assert inlet_proud + wall >= fit_len_min
@@ -128,7 +130,9 @@ lid = lid.cut(cyl(r_core + clr + 0.05, skirt_z0 - 1, H)).cut(cutter)
 lid = lid.cut(cyl(groove_ro, H - 1, H + groove_depth).cut(cyl(groove_ri, H - 2, H + 3)))
 lid = lid.cut(cyl(rim_in - 1.5, H - 1, H + ceil_t - ceil_mid))  # thin centre, recess faces up when printed
 lid = lid.union(cyl(out_boss_d / 2, H - (fit_len_min - ceil_t + 0.5), H + 0.5, *out_xy))
-lid = lid.cut(cyl((mq_d + 0.4) / 2, H - 1, H_top + 1, *mq_xy))
+mq_z0 = H_top - mq_pin_gap - mq_engage
+lid = lid.union(cyl((mq_d + 0.4) / 2 + mq_wall, mq_z0, H + 0.5, *mq_xy))
+lid = lid.cut(cyl((mq_d + 0.4) / 2, mq_z0 - 1, H_top + 1, *mq_xy))
 lid = lid.cut(cyl(fit_d / 2, H - fit_len_min - 1, H_top + 1, *out_xy))
 
 B, L = body.val(), lid.val()
@@ -156,7 +160,8 @@ checks = {
     "cavity empty": not inside(B, 0, 0, 40),
     "rim solid under O-ring": inside(B, mid_groove, 0, H - 0.5),
     "body thread present": inside(B, r_maj - 0.3, 0, thread_z0),
-    "MQ hole clear": ray_clear(L, (*mq_xy, H - 2), (*mq_xy, H_top + 2)),
+    "MQ hole clear": ray_clear(L, (*mq_xy, mq_z0 - 2), (*mq_xy, H_top + 2)),
+    "MQ sleeve wall solid": inside(L, mq_xy[0] - (mq_d + 0.4) / 2 - mq_wall / 2, 0, mq_z0 + 1),
     "outlet hole clear": ray_clear(L, (*out_xy, H - fit_len_min - 2), (*out_xy, H_top + 2)),
     "outlet boss wall solid": inside(L, out_xy[0] + fit_d / 2 + 2, 0, H - 4),
     "O-ring groove empty": not inside(L, 0, mid_groove, H + 1),
@@ -180,8 +185,9 @@ print(f"inner volume {closed.Volume() / 1e6:.2f} L | solid: body {B.Volume() / 1
 print(f"body {bb_b.xlen:.1f} x {bb_b.ylen:.1f} x {bb_b.zlen:.1f} | lid {bb_l.xlen:.1f} x {bb_l.ylen:.1f} x {bb_l.zlen:.1f} mm")
 print(f"O-ring NBR {oring_id:.0f} x {oring_cs:.0f} | groove d{2*groove_ri:.0f}-{2*groove_ro:.0f} x {groove_depth} on rim "
       f"d{2*rim_in:.0f}-{2*r_core:.0f} | MQ hole {mq_d+0.4:.1f} | fitting pilot {fit_d} x >= {fit_len_min}")
-print(f"MQ head below ceiling: free depth {H - z_i1:.0f} mm of neck, free radius {rim_in:.1f} mm "
-      f"(head edge at r={math.hypot(*mq_xy) + mq_d / 2:.1f})")
+print(f"MQ sleeve {mq_pin_gap + mq_engage:.0f} mm long (can gripped {mq_engage:.0f} mm), sleeve edge r="
+      f"{math.hypot(*mq_xy) + mq_d / 2 + 0.2 + mq_wall:.1f} < rim r{rim_in:.1f}; PCB edge to fitting hex "
+      f"{math.dist(mq_xy, out_xy) - mq_pcb_half - fit_hex_ac / 2:.1f} mm")
 for bb in (bb_b, bb_l):
     assert max(bb.xlen, bb.ylen, bb.zlen) <= 180, "exceeds A1 mini bed"
 
