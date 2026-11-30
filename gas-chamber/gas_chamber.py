@@ -4,17 +4,17 @@
 Run: ~/.local/share/3d-print-skill/venv/bin/python gas_chamber.py
 Writes body/lid/neck-ring STLs (print pose, Z min = 0) and an assembly STEP next to this file.
 
-Section (Z up, assembled):
+Section (Z up, assembled). Every wall is 2 mm (normal) except the 2.4 mm neck under the thread.
 
         outlet PC8-02 (R1/4)      MQ-136 head
-   z130 ┌────╫──────────────────────╫────┐  lid ceiling 5, grip ribs outside
-   z125 │▓▓ ╫  [O-ring 100x3 in lid] ╫ ▓▓│  rim top presses O-ring (face seal)
-        │▓▓ boss                      ▓▓│  thread P6, 45 deg flanks (prints w/o support)
-   z107 ╞═══╗ neck: core d115, ID 98 ╔═══╡  lid skirt ends z108
-        │    ╲ 45 deg cone (no overhang) ╱│
-        │                                 │  body OD130, wall 4, floor 4
-   z15 ═│ inlet PC8-02 (R1/4) on flat boss│
-    z0  └─────────────────────────────────┘  boss reaches the bed
+        ┌────╫──────────────────────╫────┐  lid ceiling 2.4 (3.6 over the O-ring), skirt 2.4
+        │▓  ╫ [O-ring 110x3 in lid]  ╫  ▓│  rim top (bevelled 45 deg to 6 mm wide) presses O-ring
+        │▓ boss                         ▓│  thread P4, 45 deg flanks (no support)
+        ╞═╗ neck wall 2.4               ╔═╡
+        │  ╲ 45 deg conical shoulder, 2 mm ╱│
+        │                                  │  body OD130, wall 2, floor 2
+        ═│ inlet PC8-02 (R1/4) on flat boss │
+        └──────────────────────────────────┘  boss reaches the bed
 """
 import math
 from pathlib import Path
@@ -22,48 +22,66 @@ from pathlib import Path
 import cadquery as cq
 
 # === CONSTRAINTS ===
-# [Fixed] PC8-02 fitting thread R 1/4 (ISO 7, major 13.16): tapered fitting self-cuts into a tap-drill hole
-fit_d = 11.2
-fit_len_min = 10.0  # [Minimum] thread engagement
-# [Fixed, MEASURE] MQ-136 metal head diameter; hole = +0.4 clearance, sealed with RTV silicone
-mq_d = 17.0
-# [Fixed] O-ring NBR 100 x 3 (ID x CS), face seal, internal pressure -> groove OD = O-ring OD
-oring_id, oring_cs = 100.0, 3.0
+# [Fixed] PC8-02: R 1/4 male (ISO 7, major 13.16, ~10 mm long), hex 14 AF / 16.2 AC.
+# Tapered brass fitting self-cuts into a tap-drill hole; printed 19 TPI threads leak.
+fit_d, fit_len_min, fit_hex_ac = 11.2, 10.0, 16.2
+# [Fixed, MEASURE] MQ-136 metal head diameter; hole = +0.4 clearance, sealed with RTV silicone.
+# MQ module PCB ~32 x 22, sensor centred -> must not collide with the outlet fitting hex.
+mq_d, mq_pcb_half = 17.0, 16.0
+# [Fixed] O-ring NBR 110 x 3 (ID x CS), face seal, internal pressure -> groove OD = O-ring OD
+oring_id, oring_cs = 110.0, 3.0
 groove_w, groove_depth = 4.0, 2.3  # 23% squeeze
-# [Free] envelope: ~1.3 L, fits A1 mini 180^3
-body_od, wall, floor_t, H = 130.0, 4.0, 4.0, 125.0
-# neck / thread
-neck_id = 98.0
-pitch, t_depth, tip_hw = 6.0, 2.4, 0.4     # 45 deg flanks
-r_core = 57.6                               # thread root radius; major = 60.0
-z_s = 107.0                                 # shoulder (outer step to neck)
-thread_z0, thread_len = 108.0, 14.0         # body thread helix start / length
-clr = 0.35                                  # [Fixed] radial print clearance lid/body
+# [Minimum] walls: 2 kPa hoop stress = P r / t = 2e3*0.063/0.002 = 63 kPa << PETG 50 MPa.
+# Gas-tightness, not strength, sets it: 2.0 mm = 5 solid perimeters of 0.42.
+wall, floor_t = 2.0, 2.0
+neck_wall = 2.4
+# [Free] envelope, ~1.0 L
+body_od, z_s = 130.0, 70.0          # z_s = top of straight wall, conical shoulder starts here
+# thread: P4, 45 deg flanks. O-ring squeeze ~500 N over ~1100 mm2 of shear -> <0.5 MPa.
+pitch, t_depth, tip_hw = 4.0, 1.5, 0.3
+r_core = 59.5                       # thread root radius; major = 61.0
+thread_len = 12.0                   # 3 turns
+clr = 0.35                          # [Fixed] radial print clearance lid/body
+rim_w = 6.0                         # rim top width (O-ring land)
 # lid
-lid_od, ceil_t, skirt_z0 = 136.0, 5.0, 108.0
+skirt_t, ceil_t = 2.4, 3.6
+ceil_mid = 2.4                      # ceiling inside the seal: 2 kPa over r52 -> ~0.1 mm deflection
 mq_xy, out_xy = (-22.0, 0.0), (22.0, 0.0)
-out_boss_d, out_boss_h = 22.0, 8.0
+out_boss_d = 20.0
 # inlet
-inlet_z, inlet_boss_w = 15.0, 22.0
-inlet_face_x = -(body_od / 2 + 6)           # flat face 6 mm proud of the wall
+inlet_z, inlet_boss_w, inlet_proud = 11.0, 18.0, 8.0
 
+R = body_od / 2
+r_in = R - wall
 r_maj = r_core + t_depth
-r_in, r_neck = body_od / 2 - wall, neck_id / 2
+neck_in = r_core - neck_wall
+rim_in = r_core - rim_w
 groove_ro = (oring_id + 2 * oring_cs) / 2
 groove_ri = groove_ro - groove_w
-cone_h = r_in - r_neck                      # 45 deg
+z_cone_top = z_s + (R - r_core)                       # outer shoulder top
+z_i0 = z_s - (wall * math.sqrt(2) - wall)             # inner cone start (2 mm normal thickness)
+z_i1 = z_i0 + (r_in - neck_in)                        # inner cone top
+skirt_z0 = z_cone_top + 0.5
+thread_z0 = skirt_z0
+H = thread_z0 + thread_len + (tip_hw + t_depth) + 1.0  # top tooth ends 1 mm under the rim
+bevel_h = neck_in - rim_in                            # 45 deg inner bevel up to the rim
+lid_r = r_maj + clr + skirt_t
+H_top = H + ceil_t
+inlet_face_x = -(R + inlet_proud)
 
 # === CONSTRAINT VALIDATION ===
 assert tip_hw + t_depth < pitch / 2, "teeth overlap"
 assert tip_hw + t_depth - clr + clr * math.sqrt(2) < pitch / 2, "cutter teeth overlap"
-assert groove_ri >= r_neck - 0.01 and groove_ro < r_core, "O-ring groove must sit on the rim"
-assert r_core - r_neck >= 7.5, "rim too narrow"
-assert z_s - cone_h > floor_t + 20
-assert lid_od / 2 - (r_maj + clr) >= 3, "lid skirt too thin"
+assert rim_in + 0.5 <= groove_ri and groove_ro <= r_core - 1.0, "O-ring groove must sit on the rim"
+assert H - bevel_h > z_i1 + 3, "neck too short for the bevel"
+assert lid_r < R, "lid wider than body"
+assert groove_depth <= ceil_t - 1.2, "ceiling too thin over groove"
 for (x, y), d in ((mq_xy, mq_d + 0.4), (out_xy, out_boss_d)):
-    assert math.hypot(x, y) + d / 2 < r_neck - 3, "lid port outside the seal / hits neck"
-assert abs(inlet_face_x) - r_in >= fit_len_min
-assert inlet_z - fit_d / 2 > floor_t + 2
+    assert math.hypot(x, y) + d / 2 < rim_in - 3, "lid port outside the seal / hits neck"
+assert math.dist(mq_xy, out_xy) > mq_pcb_half + fit_hex_ac / 2 + 2, "MQ PCB hits outlet fitting"
+assert inlet_proud + wall >= fit_len_min
+assert inlet_z - fit_d / 2 > floor_t + 1
+assert inlet_boss_w > fit_hex_ac
 
 
 # === MODEL ===
@@ -79,35 +97,39 @@ def thread(z0, length, r_root, hw_root, r_tip, hw_tip, root_in=0.6):
     return cq.Workplane("XZ").polyline(pts).close().sweep(cq.Workplane().add(helix), isFrenet=True)
 
 
-# body: outer envelope minus revolved cavity
-# core 0.05 under the thread root so the tooth's root vertices are not on the cylinder face (OCC fuse fails)
-outer = cyl(body_od / 2, 0, z_s).union(cyl(r_core - 0.05, z_s - 1, H))
-cavity_pts = [(0, floor_t), (r_in, floor_t), (r_in, z_s - cone_h), (r_neck, z_s), (r_neck, H + 1), (0, H + 1)]
-cavity = cq.Workplane("XZ").polyline(cavity_pts).close().revolve(360, (0, 0, 0), (0, 1, 0))
-body_thread = thread(thread_z0, thread_len, r_core, tip_hw + t_depth, r_maj, tip_hw)
-inlet_boss = (cq.Workplane("XY").box(abs(inlet_face_x) - (r_in + 1), inlet_boss_w, inlet_z + 11, centered=False)
+def revolve(pts):
+    return cq.Workplane("XZ").polyline(pts).close().revolve(360, (0, 0, 0), (0, 1, 0))
+
+
+# body: one revolved wall section. Neck outer 0.05 under the thread root so OCC fuse
+# never sees the tooth's root vertices lying on the cylinder face.
+rn = r_core - 0.05
+body_sec = [(0, 0), (R, 0), (R, z_s), (rn, z_cone_top), (rn, H), (rim_in, H), (neck_in, H - bevel_h),
+            (neck_in, z_i1), (r_in, z_i0), (r_in, floor_t), (0, floor_t)]
+body = revolve(body_sec).union(thread(thread_z0, thread_len, r_core, tip_hw + t_depth, r_maj, tip_hw))
+inlet_boss = (cq.Workplane("XY").box(abs(inlet_face_x) - (r_in + 1), inlet_boss_w, inlet_z + 9, centered=False)
               .translate((inlet_face_x, -inlet_boss_w / 2, 0)))
-body = outer.union(body_thread).union(inlet_boss).cut(cavity).cut(cyl(r_maj + 5, H, H + 10))
+body = body.union(inlet_boss).cut(cyl(r_in - 0.01, floor_t, z_s - 5))  # keep the boss out of the cavity
 inlet_hole = (cq.Workplane("YZ").workplane(offset=inlet_face_x - 1).center(0, inlet_z)
               .circle(fit_d / 2).extrude(abs(inlet_face_x) - r_in + 4))
 body = body.cut(inlet_hole)
 
 # lid: blank + grip ribs - bore - thread cutter - O-ring groove - ports
-H_top = H + ceil_t
 ribs = None
 for i in range(30):
     a = 2 * math.pi * i / 30
-    rib = cyl(2.0, skirt_z0, H_top, lid_od / 2 * math.cos(a), lid_od / 2 * math.sin(a))
+    rib = cyl(1.5, skirt_z0, H_top, lid_r * math.cos(a), lid_r * math.sin(a))
     ribs = rib if ribs is None else ribs.union(rib)
-lid = cyl(lid_od / 2, skirt_z0, H_top).union(ribs)
+lid = cyl(lid_r, skirt_z0, H_top).union(ribs)
 s2 = clr * math.sqrt(2)
 # same helix phase as the body thread, ends where it ends (no boolean trim: OCC mis-cuts trimmed sweeps)
 cutter = thread(thread_z0 - pitch, thread_len + pitch, r_core + clr, tip_hw + t_depth - clr + s2, r_maj + clr, tip_hw + s2 - clr)
 lid = lid.cut(cyl(r_core + clr + 0.05, skirt_z0 - 1, H)).cut(cutter)
 lid = lid.cut(cyl(groove_ro, H - 1, H + groove_depth).cut(cyl(groove_ri, H - 2, H + 3)))
-lid = lid.union(cyl(out_boss_d / 2, H - out_boss_h, H + 0.5, *out_xy))
+lid = lid.cut(cyl(rim_in - 1.5, H - 1, H + ceil_t - ceil_mid))  # thin centre, recess faces up when printed
+lid = lid.union(cyl(out_boss_d / 2, H - (fit_len_min - ceil_t + 0.5), H + 0.5, *out_xy))
 lid = lid.cut(cyl((mq_d + 0.4) / 2, H - 1, H_top + 1, *mq_xy))
-lid = lid.cut(cyl(fit_d / 2, H - out_boss_h - 1, H_top + 1, *out_xy))
+lid = lid.cut(cyl(fit_d / 2, H - fit_len_min - 1, H_top + 1, *out_xy))
 
 B, L = body.val(), lid.val()
 
@@ -121,21 +143,26 @@ def ray_clear(s, p0, p1, step=0.5):
     return all(not inside(s, *[a + (b - a) * i / n for a, b in zip(p0, p1)]) for i in range(n + 1))
 
 
+mid_groove = (groove_ri + groove_ro) / 2
 checks = {
     "body valid": B.isValid(),
     "lid valid": L.isValid(),
     "inlet hole clear (outside -> cavity)": ray_clear(B, (inlet_face_x - 2, 0, inlet_z), (-r_in + 2, 0, inlet_z)),
-    "inlet boss wall solid": inside(B, inlet_face_x + 2, fit_d / 2 + 2, inlet_z),
+    "inlet boss wall solid": inside(B, inlet_face_x + 2, fit_d / 2 + 1.5, inlet_z),
     "floor solid": inside(B, 0, 0, floor_t / 2),
-    "body wall solid": inside(B, body_od / 2 - wall / 2, 0, 50),
-    "cavity empty": not inside(B, 0, 0, 60),
-    "rim solid (O-ring face)": inside(B, (groove_ri + groove_ro) / 2, 0, H - 0.5),
+    "body wall solid": inside(B, R - wall / 2, 0, 40),
+    "shoulder wall solid": inside(B, (R + r_core) / 2 - 1.0, 0, (z_s + z_cone_top) / 2),
+    "neck wall solid": inside(B, (r_core + neck_in) / 2, 0, (z_i1 + H - bevel_h) / 2),
+    "cavity empty": not inside(B, 0, 0, 40),
+    "rim solid under O-ring": inside(B, mid_groove, 0, H - 0.5),
     "body thread present": inside(B, r_maj - 0.3, 0, thread_z0),
     "MQ hole clear": ray_clear(L, (*mq_xy, H - 2), (*mq_xy, H_top + 2)),
-    "outlet hole clear": ray_clear(L, (*out_xy, H - out_boss_h - 2), (*out_xy, H_top + 2)),
+    "outlet hole clear": ray_clear(L, (*out_xy, H - fit_len_min - 2), (*out_xy, H_top + 2)),
     "outlet boss wall solid": inside(L, out_xy[0] + fit_d / 2 + 2, 0, H - 4),
-    "O-ring groove empty": not inside(L, 0, (groove_ri + groove_ro) / 2, H + 1),
-    "ceiling solid above groove": inside(L, 0, (groove_ri + groove_ro) / 2, H + groove_depth + 1),
+    "O-ring groove empty": not inside(L, 0, mid_groove, H + 1),
+    "ceiling solid above groove": inside(L, 0, mid_groove, H + groove_depth + 0.6),
+    "centre ceiling solid": inside(L, 0, 20, H_top - ceil_mid / 2),
+    "centre recess empty": not inside(L, 0, 20, H + 0.5),
     "lid thread present": inside(L, r_core + clr + 0.3, 0, thread_z0 + pitch / 2),
 }
 interf = B.intersect(L).Volume()
@@ -145,12 +172,16 @@ for k, v in checks.items():
     print(("PASS " if v else "FAIL ") + k)
 assert not bad, f"failed: {bad}"
 
-vol_l = cavity.intersect(cyl(r_in + 1, floor_t, H)).val().Volume() / 1e6
+closed = revolve([(0, floor_t), (r_in, floor_t), (r_in, z_i0), (neck_in, z_i1), (neck_in, H - bevel_h),
+                  (rim_in, H), (0, H)]).val()
 bb_b, bb_l = B.BoundingBox(), L.BoundingBox()
-print(f"inner volume {vol_l:.2f} L | body {bb_b.xlen:.1f} x {bb_b.ylen:.1f} x {bb_b.zlen:.1f} | "
-      f"lid {bb_l.xlen:.1f} x {bb_l.ylen:.1f} x {bb_l.zlen:.1f} mm")
-print(f"O-ring NBR {oring_id:.0f} x {oring_cs:.0f} | groove {2*groove_ri:.0f}-{2*groove_ro:.0f} x {groove_depth} deep "
-      f"| squeeze {100*(oring_cs-groove_depth)/oring_cs:.0f}% | MQ hole {mq_d+0.4:.1f} | fitting pilot {fit_d}")
+print(f"inner volume {closed.Volume() / 1e6:.2f} L | solid: body {B.Volume() / 1e3:.0f} cm3, lid {L.Volume() / 1e3:.0f} cm3"
+      f" (~{1.27 * (B.Volume() + L.Volume()) / 1e3:.0f} g PETG if 100% solid)")
+print(f"body {bb_b.xlen:.1f} x {bb_b.ylen:.1f} x {bb_b.zlen:.1f} | lid {bb_l.xlen:.1f} x {bb_l.ylen:.1f} x {bb_l.zlen:.1f} mm")
+print(f"O-ring NBR {oring_id:.0f} x {oring_cs:.0f} | groove d{2*groove_ri:.0f}-{2*groove_ro:.0f} x {groove_depth} on rim "
+      f"d{2*rim_in:.0f}-{2*r_core:.0f} | MQ hole {mq_d+0.4:.1f} | fitting pilot {fit_d} x >= {fit_len_min}")
+print(f"MQ head below ceiling: free depth {H - z_i1:.0f} mm of neck, free radius {rim_in:.1f} mm "
+      f"(head edge at r={math.hypot(*mq_xy) + mq_d / 2:.1f})")
 for bb in (bb_b, bb_l):
     assert max(bb.xlen, bb.ylen, bb.zlen) <= 180, "exceeds A1 mini bed"
 
