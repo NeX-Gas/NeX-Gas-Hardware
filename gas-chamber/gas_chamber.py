@@ -152,11 +152,13 @@ s2 = clr * math.sqrt(2)
 cutter = thread(thread_z0 - pitch, thread_len + pitch, r_core + clr, tip_hw + t_depth - clr + s2, r_maj + clr, tip_hw + s2 - clr)
 lid = lid.cut(cyl(r_core + clr + 0.05, skirt_z0 - 1, H)).cut(cutter)
 lid = lid.cut(cyl(groove_ro, H - 1, H + groove_depth).cut(cyl(groove_ri, H - 2, H + 3)))
-lid = lid.cut(cyl(rim_in - 1.5, H - 1, H + ceil_t - ceil_mid))  # thin centre, recess faces up when printed
-lid = lid.union(cyl(out_boss_d / 2, H - (fit_len_min - ceil_t + 0.5), H + 0.5, *out_xy))
+z_ceil = H + ceil_t - ceil_mid  # underside of the thin centre ceiling
+lid = lid.cut(cyl(rim_in - 1.5, H - 1, z_ceil))  # thin centre, recess faces up when printed
+# bosses run 0.5 into the ceiling: ending at H left them floating under the recess (printed boss snapped off)
+lid = lid.union(cyl(out_boss_d / 2, H - (fit_len_min - ceil_t + 0.5), z_ceil + 0.5, *out_xy))
 if mq_d:
     mq_z0 = H_top - mq_pin_gap - mq_engage
-    lid = lid.union(cyl((mq_d + 0.4) / 2 + mq_wall, mq_z0, H + 0.5, *mq_xy))
+    lid = lid.union(cyl((mq_d + 0.4) / 2 + mq_wall, mq_z0, z_ceil + 0.5, *mq_xy))
     lid = lid.cut(cyl((mq_d + 0.4) / 2, mq_z0 - 1, H_top + 1, *mq_xy))
 lid = lid.cut(fit_hole((*out_xy, H_top), (0, 0, -1), fit_len_min + 3))
 
@@ -176,6 +178,9 @@ mid_groove = (groove_ri + groove_ro) / 2
 checks = {
     "body valid": B.isValid(),
     "lid valid": L.isValid(),
+    "body is one solid": len(body.solids().vals()) == 1,
+    "lid is one solid (no floating boss)": len(lid.solids().vals()) == 1,
+    "outlet boss joined to ceiling": inside(L, out_xy[0] + fit_d_mouth / 2 + 2, out_xy[1], z_ceil - 0.2),
     "inlet hole clear (outside -> cavity)": ray_clear(B, (inlet_face_x - 2, 0, inlet_z), (-r_in + 2, 0, inlet_z)),
     "inlet boss wall solid": inside(B, inlet_face_x + 2, fit_d_mouth / 2 + 1.5, inlet_z),
     "inlet pilot = taper": not inside(B, inlet_face_x + 0.3, fit_d_mouth / 2 - 0.1, inlet_z)
