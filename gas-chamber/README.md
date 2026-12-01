@@ -6,7 +6,8 @@ PCB-nya duduk rata di atas tutup. Modelnya dibuat dengan CadQuery di `gas_chambe
 file. Saat dijalankan, skrip otomatis mengecek ukuran, lubang tembus, dan tabrakan ulir.
 
 ```bash
-~/.local/share/3d-print-skill/venv/bin/python gas_chamber.py
+~/.local/share/3d-print-skill/venv/bin/python gas_chamber.py          # Ø100 dengan MQ-136
+~/.local/share/3d-print-skill/venv/bin/python gas_chamber.py mini55   # Ø55, hanya inlet + outlet
 ```
 
 ## File
@@ -18,6 +19,7 @@ file. Saat dijalankan, skrip otomatis mengecek ukuran, lubang tembus, dan tabrak
 | `gas_chamber_lid.stl` | Tutup, **sudah pose cetak** (muka atas di bed) |
 | `gas_chamber_neck_test_ring.stl` | Potongan bahu + leher body untuk uji ulir |
 | `gas_chamber_assembly.step` | Rakitan untuk CAD lain |
+| `gas_chamber55_*` | Varian **mini55**: file yang sama untuk wadah Ø55 tanpa lubang MQ |
 
 ## Ukuran
 
@@ -30,7 +32,7 @@ file. Saat dijalankan, skrip otomatis mengecek ukuran, lubang tembus, dan tabrak
 | Ulir tutup | Ø92, pitch 4, 3 putaran, sisi 45° (tanpa support), celah radial 0.35 |
 | O-ring | **NBR 80 × 3 mm** (ID × tebal), alur Ø78–86 × 2.3 di tutup, tekan 23% |
 | Lubang MQ-136 | Ø20.4 (`mq_d` = 20.0 + 0.4), berupa selongsong 9 mm: 5 mm untuk celah kaki + 4 mm menjepit tabung besi. **Ukur diameter tabung besi dulu.** |
-| Lubang fitting PC8-02 (R 1/4) | Pilot Ø11.2, panjang 10 (inlet: samping Z=11, outlet: boss di tutup) |
+| Lubang fitting PC8-02 (R 1/4) | Pilot **tirus Ø12.4 → Ø11.8** sepanjang 10 mm (inlet: samping Z=11, outlet: boss di tutup) |
 
 **Kenapa dinding 2 mm cukup:** pada 2 kPa, tegangan dinding = P·r/t ≈ 0.06 MPa, jauh di
 bawah kekuatan PETG (~50 MPa). Yang menentukan tebal dinding adalah kerapatan gas, bukan
@@ -47,9 +49,27 @@ selongsong ada di r 24.6, jauh di dalam rim (r 38.5). PCB modul (±32 × 22) mas
 berjarak 3.9 mm dari hex fitting outlet. Drat R 1/4 sepanjang ±10 mm terisi penuh di lubang 10 mm. Hex fitting
 (16.2 mm antar-sudut) muat di muka boss inlet yang lebarnya 18 mm.
 
+**Ukuran lubang fitting.** Drat R 1/4 (ISO 7) punya diameter luar 13.157 mm, diameter inti
+11.445 mm, pitch 1.337 mm (19 TPI), dan tirus 1:16. Lubang lama Ø11.2 lebih kecil dari
+diameter inti, padahal lubang hasil FDM biasanya tercetak 0.2–0.3 mm lebih kecil. Pantas
+saja kekecilan saat dites. Lubang sekarang dibuat tirus mengikuti drat: Ø12.4 di mulut,
+Ø11.8 di kedalaman 10 mm. Setelah susut cetak, drat fitting menggigit ±0.4–0.5 mm per
+sisi. Kalau masih seret atau malah longgar, ubah `fit_d_mouth` / `fit_d_deep`.
+
 Drat R 1/4 sengaja **tidak** dicetak. Drat 19 TPI hasil FDM kasar dan bisa bocor.
 Fitting kuningan tirus akan memotong dratnya sendiri di PETG, atau lubangnya bisa di-tap
 R 1/4 dulu kalau ada tap.
+
+## Varian mini55
+
+| | |
+|---|---|
+| Volume dalam | 0.12 L |
+| Body | Ø55 × 71 mm (lebar 63 dengan boss inlet), dinding 2, lantai 2 |
+| Tutup | Ø55 × 18.4 mm, outlet di tengah, tanpa lubang MQ |
+| Ulir tutup | Ø47, pitch 4, 3 putaran, celah 0.35 |
+| O-ring | **NBR 36 × 3 mm**, alur Ø34–42 × 2.3 |
+| Slice (5 wall, 6 shell, PETG) | body 37 g / 1h 45m, tutup 18 g / 1h 30m, ring uji 12 g / 38m |
 
 ## Cetak (Bambu A1 mini, PETG)
 
